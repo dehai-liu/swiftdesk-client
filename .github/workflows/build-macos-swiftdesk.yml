@@ -1,0 +1,312 @@
+name: Build SwiftDesk (macOS arm64)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      rustdesk_tag:
+        description: "rustdesk/rustdesk tag (toolchain pins and branding are written for 1.5.5)"
+        type: string
+        required: false
+        default: "1.5.5"
+      rendezvous_server:
+        description: "Your ID server, host or host:port (empty: RustDesk's public server)"
+        type: string
+        required: false
+      rs_pub_key:
+        description: "Your server's public key, from id_ed25519.pub"
+        type: string
+        required: false
+
+permissions:
+  contents: write
+
+env:
+  RUSTDESK_TAG: ${{ inputs.rustdesk_tag || '1.5.5' }}
+  # Pins copied from rustdesk 1.5.5 .github/workflows/flutter-build.yml and bridge.yml.
+  # Re-check them when changing the tag.
+  FLUTTER_VERSION: "3.44.9"
+  MAC_RUST_VERSION: "1.81"
+  BRIDGE_RUST_VERSION: "1.75"
+  CARGO_EXPAND_VERSION: "1.0.95"
+  FLUTTER_RUST_BRIDGE_VERSION: "1.80.1"
+  VCPKG_COMMIT_ID: "9e593bb18ea69cc5095e012465dcd675a822ed0d"
+  MIN_MACOS_VERSION: "12.3"
+
+jobs:
+  generate-bridge:
+    # Upstream generates the flutter_rust_bridge sources on Linux and hands them to the macOS job.
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+    steps:
+      - name: Clone rustdesk at the pinned tag
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          repository: rustdesk/rustdesk
+          ref: refs/tags/${{ env.RUSTDESK_TAG }}
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Install prerequisites
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y ca-certificates clang cmake curl gcc git g++ \
+            libclang-dev libgtk-3-dev llvm-dev nasm ninja-build pkg-config wget
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: ${{ env.BRIDGE_RUST_VERSION }}
+          targets: x86_64-unknown-linux-gnu
+          components: rustfmt
+
+      - name: Install Flutter
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: Install flutter_rust_bridge and Flutter packages
+        run: |
+          cargo install cargo-expand --version "$CARGO_EXPAND_VERSION" --locked
+          cargo install flutter_rust_bridge_codegen --version "$FLUTTER_RUST_BRIDGE_VERSION" --features uuid --locked
+          bash .github/patches/apply_flutter_3.44_source_patches.sh
+          cd flutter && flutter pub get --enforce-lockfile
+
+      - name: Run flutter_rust_bridge codegen
+        run: |
+          ~/.cargo/bin/flutter_rust_bridge_codegen --rust-input ./src/flutter_ffi.rs \
+            --dart-output ./flutter/lib/generated_bridge.dart \
+            --c-output ./flutter/macos/Runner/bridge_generated.h
+          cp ./flutter/macos/Runner/bridge_generated.h ./flutter/ios/Runner/bridge_generated.h
+
+      - name: Upload bridge files
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: bridge-artifact
+          path: |
+            ./src/bridge_generated.rs
+            ./src/bridge_generated.io.rs
+            ./flutter/lib/generated_bridge.dart
+            ./flutter/lib/generated_bridge.freezed.dart
+            ./flutter/macos/Runner/bridge_generated.h
+            ./flutter/ios/Runner/bridge_generated.h
+          if-no-files-found: error
+
+  build-macos:
+    needs: [generate-bridge]
+    # The runner upstream uses for aarch64-apple-darwin. macos-14 was retired on 2026-11-02.
+    runs-on: macos-26
+    permissions:
+      contents: read
+    env:
+      APP: flutter/build/macos/Build/Products/Release/SwiftDesk.app
+    steps:
+      - name: Clone rustdesk at the pinned tag
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          repository: rustdesk/rustdesk
+          ref: refs/tags/${{ env.RUSTDESK_TAG }}
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Check out SwiftDesk branding
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          path: swiftdesk
+          persist-credentials: false
+
+      - name: Install build runtime
+        run: |
+          brew install llvm create-dmg
+          command -v pkg-config || brew install pkg-config
+
+      - name: Install NASM
+        # Homebrew's nasm is 3.x, which the codec libraries do not support.
+        run: |
+          cd "$RUNNER_TEMP"
+          wget https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/macosx/nasm-2.16.03-macosx.zip
+          echo "0d29bcd8a5fc617333f4549c7c1f93d1866a4a0915c40359e0a8585bb1a5aa75  nasm-2.16.03-macosx.zip" | shasum -a 256 -c -
+          unzip nasm-2.16.03-macosx.zip
+          sudo cp nasm-2.16.03/nasm /usr/local/bin/nasm
+          nasm --version
+
+      - name: Install Flutter
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: Keep CocoaPods for Flutter 3.44
+        run: flutter config --no-enable-swift-package-manager
+
+      - name: Workaround for flutter/flutter#133533
+        run: |
+          cd "$(dirname "$(which flutter)")"
+          sed -i -e 's/_setFramesEnabledState(false);/\/\/_setFramesEnabledState(false);/g' ../packages/flutter/lib/src/scheduler/binding.dart
+          grep -n '_setFramesEnabledState(false);' ../packages/flutter/lib/src/scheduler/binding.dart
+
+      - name: Patch RustDesk sources for Flutter 3.44
+        # The upstream script needs GNU sed.
+        run: |
+          brew install gnu-sed
+          gnubin="$(brew --prefix gnu-sed)/libexec/gnubin"
+          PATH="$gnubin:$PATH" bash .github/patches/apply_flutter_3.44_source_patches.sh
+
+      - name: Apply SwiftDesk branding
+        env:
+          RENDEZVOUS_SERVER: ${{ inputs.rendezvous_server }}
+          RS_PUB_KEY: ${{ inputs.rs_pub_key }}
+          SWIFTDESK_SOURCE_URL: ${{ github.server_url }}/${{ github.repository }}
+        run: bash swiftdesk/scripts/apply-swiftdesk-branding.sh "$GITHUB_WORKSPACE"
+
+      - name: Get Flutter packages (lockfile enforced)
+        working-directory: flutter
+        run: flutter pub get --enforce-lockfile
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: ${{ env.MAC_RUST_VERSION }}
+          targets: aarch64-apple-darwin
+          components: rustfmt
+
+      - name: Restore bridge files
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: bridge-artifact
+          path: ./
+
+      - name: Set up vcpkg
+        uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
+        with:
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
+
+      - name: Restore vcpkg binary cache
+        id: vcpkg-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/vcpkg-bincache
+          key: vcpkg-arm64-osx-macos-26-${{ env.VCPKG_COMMIT_ID }}-${{ env.RUSTDESK_TAG }}
+
+      - name: Install vcpkg dependencies
+        env:
+          VCPKG_BINARY_SOURCES: clear;files,${{ runner.temp }}/vcpkg-bincache,readwrite
+        run: |
+          mkdir -p "$RUNNER_TEMP/vcpkg-bincache"
+          if ! "$VCPKG_ROOT/vcpkg" install --x-install-root="$VCPKG_ROOT/installed"; then
+            find "$VCPKG_ROOT/" -name '*.log' | while read -r log; do
+              echo "$log:"
+              echo "======"
+              cat "$log"
+              echo "======"
+            done
+            exit 1
+          fi
+
+      - name: Save vcpkg binary cache
+        if: steps.vcpkg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/vcpkg-bincache
+          key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
+
+      - name: Build SwiftDesk
+        run: |
+          sed -i -e "s/MACOSX_DEPLOYMENT_TARGET\=[0-9]*.[0-9]*/MACOSX_DEPLOYMENT_TARGET=${MIN_MACOS_VERSION}/" build.py
+          sed -i -e "s/platform :osx, '.*'/platform :osx, '${MIN_MACOS_VERSION}'/" flutter/macos/Podfile
+          sed -i -e "s/osx_minimum_system_version = \"[0-9]*.[0-9]*\"/osx_minimum_system_version = \"${MIN_MACOS_VERSION}\"/" Cargo.toml
+          sed -i -e "s/MACOSX_DEPLOYMENT_TARGET = [0-9]*.[0-9]*;/MACOSX_DEPLOYMENT_TARGET = ${MIN_MACOS_VERSION};/" flutter/macos/Runner.xcodeproj/project.pbxproj
+          export MACOSX_DEPLOYMENT_TARGET="$MIN_MACOS_VERSION"
+          ./build.py --flutter --hwcodec --unix-file-copy-paste --screencapturekit
+
+      - name: Add license notices and ad-hoc sign
+        run: |
+          cp LICENCE "$APP/Contents/Resources/LICENSE-AGPL-3.0.txt"
+          cat >"$APP/Contents/Resources/NOTICE.txt" <<EOF
+          SwiftDesk is a modified version of RustDesk (https://github.com/rustdesk/rustdesk),
+          Copyright Purslane Tech Pte. Ltd. and RustDesk contributors, licensed under AGPL-3.0.
+
+          Upstream tag: ${RUSTDESK_TAG}
+          Modifications and build scripts: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/tree/${GITHUB_SHA}
+          Build date: $(date -u +%Y-%m-%d)
+          EOF
+          codesign --force --deep --sign - "$APP"
+
+      - name: Verify bundle
+        run: |
+          plist() { /usr/libexec/PlistBuddy -c "Print :$1" "$APP/Contents/Info.plist"; }
+          expect() { [ "$2" = "$3" ] || { echo "::error::$1 is '$2', expected '$3'"; exit 1; }; }
+          expect CFBundleIdentifier "$(plist CFBundleIdentifier)" dev.swiftdesk.client
+          expect CFBundleName "$(plist CFBundleName)" SwiftDesk
+          expect CFBundleDisplayName "$(plist CFBundleDisplayName)" SwiftDesk
+          expect CFBundleExecutable "$(plist CFBundleExecutable)" SwiftDesk
+          expect architecture "$(lipo -archs "$APP/Contents/MacOS/SwiftDesk")" arm64
+          test -x "$APP/Contents/MacOS/service"
+          cmp flutter/macos/Runner/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          # Loads the Rust library and exits before any window opens.
+          version="$("$APP/Contents/MacOS/SwiftDesk" --version)"
+          echo "SwiftDesk --version: $version"
+          test -n "$version"
+
+      - name: Package DMG and app zip
+        run: |
+          create_dmg="$(readlink -f "$(command -v create-dmg)")"
+          sed -i -e 's/MAXIMUM_UNMOUNTING_ATTEMPTS=3/MAXIMUM_UNMOUNTING_ATTEMPTS=7/' "$create_dmg"
+          create-dmg --volname SwiftDesk --icon "SwiftDesk.app" 200 190 --hide-extension "SwiftDesk.app" \
+            --window-size 800 400 --app-drop-link 600 185 SwiftDesk-arm64.dmg "$APP"
+          ditto -c -k --sequesterRsrc --keepParent "$APP" SwiftDesk-arm64.app.zip
+          hdiutil verify SwiftDesk-arm64.dmg
+          shasum -a 256 SwiftDesk-arm64.dmg SwiftDesk-arm64.app.zip
+
+      - name: Upload DMG
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: SwiftDesk-arm64.dmg
+          path: SwiftDesk-arm64.dmg
+          if-no-files-found: error
+
+      - name: Upload app zip
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: SwiftDesk-arm64.app.zip
+          path: SwiftDesk-arm64.app.zip
+          if-no-files-found: error
+
+  release:
+    needs: [build-macos]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download DMG and app zip
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: SwiftDesk-arm64.*
+          merge-multiple: true
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v0.1.0-build-${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          name: SwiftDesk v0.1.0 (build ${{ github.run_number }})
+          make_latest: "true"
+          fail_on_unmatched_files: true
+          files: |
+            SwiftDesk-arm64.dmg
+            SwiftDesk-arm64.app.zip
+          body: |
+            SwiftDesk for Apple Silicon (arm64), macOS 12.3 or later.
+
+            This build is ad-hoc signed and not notarized. After dragging SwiftDesk to Applications, run:
+
+            ```
+            xattr -dr com.apple.quarantine /Applications/SwiftDesk.app
+            ```
+
+            SwiftDesk is a modified version of [RustDesk](https://github.com/rustdesk/rustdesk) `${{ env.RUSTDESK_TAG }}`, licensed under AGPL-3.0.
+            Source for this build: [upstream tag](https://github.com/rustdesk/rustdesk/tree/${{ env.RUSTDESK_TAG }}) plus [these modifications](${{ github.server_url }}/${{ github.repository }}/tree/${{ github.sha }}).
