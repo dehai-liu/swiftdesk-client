@@ -56,6 +56,10 @@ fi
   echo "FLUTTER_STORAGE_BASE_URL=https://storage.flutter-io.cn"
   echo "RUSTUP_DIST_SERVER=https://rsproxy.cn"
   echo "RUSTUP_UPDATE_ROOT=https://rsproxy.cn/rustup"
+  # rsproxy 504s under HTTP/2 multiplexing (cargo reports 127.0.0.1).
+  echo "CARGO_HTTP_MULTIPLEXING=false"
+  echo "CARGO_NET_RETRY=8"
+  echo "CARGO_HTTP_TIMEOUT=120"
 } >>"$envfile"
 
 export PUB_HOSTED_URL="https://pub.flutter-io.cn"
@@ -77,6 +81,12 @@ index = "https://rsproxy.cn/crates.io-index"
 
 [net]
 git-fetch-with-cli = true
+retry = 8
+
+[http]
+multiplexing = false
+timeout = 120
+check-revoke = false
 EOF
 
 echo "$ROOT/flutter/bin" >>"$pathfile"

@@ -33,9 +33,29 @@ generate() {
   cp ./flutter/macos/Runner/bridge_generated.h ./flutter/ios/Runner/bridge_generated.h
 }
 
+# cargo metadata inside codegen downloads crates. rsproxy can 504; retry.
+with_retry() {
+  local attempt=1
+  local max=5
+  local delay=8
+  while true; do
+    if "$@"; then
+      return 0
+    fi
+    if (( attempt >= max )); then
+      echo "::error::$* failed after ${max} attempts" >&2
+      return 1
+    fi
+    echo "$* failed (attempt ${attempt}/${max}); retrying in ${delay}s"
+    sleep "$delay"
+    attempt=$((attempt + 1))
+    delay=$((delay * 2))
+  done
+}
+
 if [[ "$KIND" != "self-hosted" ]]; then
   echo "Hosted runner: generating flutter_rust_bridge sources without a local cache"
-  generate
+  with_retry generate
   exit 0
 fi
 
@@ -84,7 +104,12 @@ if [[ "$hit" == 1 ]]; then
 fi
 
 echo "Bridge cache miss; running flutter_rust_bridge_codegen"
-generate
+# Warm the crate cache first so codegen's cargo metadata is less likely to 504.
+if ! with_retry cargo fetch --locked; then
+  echo "cargo fetch --locked failed; retrying without --locked"
+  with_retry cargo fetch
+fi
+with_retry generate
 mkdir -p "$cache"
 for f in "${BRIDGE_FILES[@]}"; do
   if [[ -f "$f" ]]; then
