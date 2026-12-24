@@ -2,7 +2,7 @@ name: Build SwiftDesk (macOS arm64)
 
 on:
   push:
-    branches: [main]
+    branches: [main, cursor/swiftdesk-macos-build-40cd]
   workflow_dispatch:
     inputs:
       rustdesk_tag:
@@ -280,6 +280,7 @@ jobs:
 
   release:
     needs: [build-macos]
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - name: Download DMG and app zip
