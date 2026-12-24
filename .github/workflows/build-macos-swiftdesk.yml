@@ -307,17 +307,19 @@ jobs:
 
       - name: Package DMG and app zip
         run: |
-          src="$(command -v create-dmg)"
-          if command -v realpath >/dev/null; then
-            src="$(realpath "$src")"
+          set -euo pipefail
+          # Use Homebrew create-dmg in place. Copying the script to RUNNER_TEMP
+          # breaks its relative share/create-dmg/support path.
+          pack() {
+            create-dmg --volname SwiftDesk --icon "SwiftDesk.app" 200 190 --hide-extension "SwiftDesk.app" \
+              --window-size 800 400 --app-drop-link 600 185 SwiftDesk-arm64.dmg "$APP"
+          }
+          if ! pack; then
+            echo "create-dmg failed; retrying once"
+            rm -f SwiftDesk-arm64.dmg
+            sleep 5
+            pack
           fi
-          tmp="$(mktemp "$RUNNER_TEMP/create-dmg.XXXXXX")"
-          cp "$src" "$tmp"
-          # Homebrew install is often 555; cp keeps that, so python cannot rewrite.
-          chmod u+rwx "$tmp"
-          python3 -c "from pathlib import Path; p=Path(r'''$tmp'''); p.write_text(p.read_text().replace('MAXIMUM_UNMOUNTING_ATTEMPTS=3','MAXIMUM_UNMOUNTING_ATTEMPTS=7'))"
-          "$tmp" --volname SwiftDesk --icon "SwiftDesk.app" 200 190 --hide-extension "SwiftDesk.app" \
-            --window-size 800 400 --app-drop-link 600 185 SwiftDesk-arm64.dmg "$APP"
           ditto -c -k --sequesterRsrc --keepParent "$APP" SwiftDesk-arm64.app.zip
           hdiutil verify SwiftDesk-arm64.dmg
           shasum -a 256 SwiftDesk-arm64.dmg SwiftDesk-arm64.app.zip
