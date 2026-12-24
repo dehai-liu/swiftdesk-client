@@ -162,9 +162,17 @@ jobs:
           grep -F 'swiftdesk_advanced_server' flutter/lib/desktop/pages/desktop_setting_page.dart
           grep -F 'let start_lan_listening = true;' src/rendezvous_mediator.rs
 
-      - name: Get Flutter packages (lockfile enforced)
+      - name: Get Flutter packages
         working-directory: flutter
-        run: flutter pub get --enforce-lockfile
+        run: |
+          if [[ "$RUNNER_KIND" == "self-hosted" ]]; then
+            # pub.flutter-io.cn can omit versions pinned on pub.dev, so
+            # --enforce-lockfile fails even after the 3.44 lock patch. Prefer
+            # the lockfile, then resolve against the mirror.
+            flutter pub get --enforce-lockfile || flutter pub get
+          else
+            flutter pub get --enforce-lockfile
+          fi
 
       - name: Generate flutter_rust_bridge sources
         run: bash swiftdesk/scripts/generate-or-restore-bridge.sh
