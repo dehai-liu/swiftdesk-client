@@ -52,12 +52,17 @@ Session toolbar **Quality presets**: Smooth first / HD balanced / True color.
 
 | Input | Meaning |
 | --- | --- |
+| `runner` | `self-hosted` (default): M1 Max runner `m1max-macbook-pro`. `macos-26`: GitHub-hosted fallback. |
 | `rustdesk_tag` | Upstream tag. The toolchain pins and branding edits are written for `1.5.5`. |
 | `rendezvous_server` | Override the built-in ID server (`host` or `host:port`). |
 | `rs_pub_key` | That server's public key (`id_ed25519.pub`). |
 
-The workflow runs on `macos-26`, the runner RustDesk itself uses for arm64. GitHub retired
-`macos-14` in November 2026.
+Push and `workflow_dispatch` are the only triggers. There is no `pull_request` trigger, so untrusted
+fork PRs cannot run on the personal Mac.
+
+The default runner is `[self-hosted, macOS, ARM64, m1max]`. It reuses `~/swiftdesk-build`
+(Rust/Cargo, Flutter 3.44.9, flutter_rust_bridge, vcpkg and its binary cache, `CARGO_TARGET_DIR`)
+instead of downloading toolchains each time. `workflow_dispatch` can still pick `macos-26`.
 
 ## Branding and overlays
 
