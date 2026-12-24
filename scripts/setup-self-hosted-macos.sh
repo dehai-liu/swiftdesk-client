@@ -34,6 +34,15 @@ need "$DEVELOPER_DIR" "Xcode"
 
 mkdir -p "$ROOT/target" "$ROOT/pub-cache" "$ROOT/vcpkg-bincache" "$ROOT/bin" "$ROOT/bridge-cache"
 
+# rustdesk build.py hardcodes target/release/{liblibrustdesk.dylib,service}.
+# Keep cargo's incremental dir on the persistent disk and expose it as ./target.
+if [[ -n "${GITHUB_WORKSPACE:-}" ]]; then
+  if [[ -e "$GITHUB_WORKSPACE/target" && ! -L "$GITHUB_WORKSPACE/target" ]]; then
+    rm -rf "$GITHUB_WORKSPACE/target"
+  fi
+  ln -sfn "$ROOT/target" "$GITHUB_WORKSPACE/target"
+fi
+
 if [[ ! -x "$ROOT/vcpkg/vcpkg" ]]; then
   echo "::error::vcpkg binary missing at $ROOT/vcpkg/vcpkg" >&2
   exit 1
@@ -54,9 +63,9 @@ fi
   echo "SWIFTDESK_BUILD_ROOT=$ROOT"
   echo "PUB_HOSTED_URL=https://pub.flutter-io.cn"
   echo "FLUTTER_STORAGE_BASE_URL=https://storage.flutter-io.cn"
-  echo "RUSTUP_DIST_SERVER=https://rsproxy.cn"
-  echo "RUSTUP_UPDATE_ROOT=https://rsproxy.cn/rustup"
-  # rsproxy 504s under HTTP/2 multiplexing (cargo reports 127.0.0.1).
+  echo "RUSTUP_DIST_SERVER=https://mirrors.tuna.tsinghua.edu.cn/rustup"
+  echo "RUSTUP_UPDATE_ROOT=https://mirrors.tuna.tsinghua.edu.cn/rustup/rustup"
+  # HTTP/2 multiplexing against China mirrors often 504s (cargo reports 127.0.0.1).
   echo "CARGO_HTTP_MULTIPLEXING=false"
   echo "CARGO_NET_RETRY=8"
   echo "CARGO_HTTP_TIMEOUT=120"
@@ -64,30 +73,20 @@ fi
 
 export PUB_HOSTED_URL="https://pub.flutter-io.cn"
 export FLUTTER_STORAGE_BASE_URL="https://storage.flutter-io.cn"
-export RUSTUP_DIST_SERVER="https://rsproxy.cn"
-export RUSTUP_UPDATE_ROOT="https://rsproxy.cn/rustup"
+export RUSTUP_DIST_SERVER="https://mirrors.tuna.tsinghua.edu.cn/rustup"
+export RUSTUP_UPDATE_ROOT="https://mirrors.tuna.tsinghua.edu.cn/rustup/rustup"
+export CARGO_HOME="$ROOT/cargo"
+export CARGO_TARGET_DIR="$ROOT/target"
+export CARGO_HTTP_MULTIPLEXING=false
+export CARGO_NET_RETRY=8
+export CARGO_HTTP_TIMEOUT=120
 
 # Dedicated CARGO_HOME for this toolchain, not ~/.cargo. Safe to pin the registry.
+# Default: Tsinghua TUNA sparse index. generate-or-restore-bridge.sh falls back to USTC.
 mkdir -p "$ROOT/cargo"
-cat >"$ROOT/cargo/config.toml" <<'EOF'
-[source.crates-io]
-replace-with = 'rsproxy-sparse'
-
-[source.rsproxy-sparse]
-registry = "sparse+https://rsproxy.cn/index/"
-
-[registries.rsproxy]
-index = "https://rsproxy.cn/crates.io-index"
-
-[net]
-git-fetch-with-cli = true
-retry = 8
-
-[http]
-multiplexing = false
-timeout = 120
-check-revoke = false
-EOF
+# shellcheck source=cargo-china-mirrors.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/cargo-china-mirrors.sh"
+write_cargo_china_source tuna
 
 echo "$ROOT/flutter/bin" >>"$pathfile"
 echo "$ROOT/cargo-tools/bin" >>"$pathfile"
@@ -100,12 +99,15 @@ export PATH="$ROOT/flutter/bin:$ROOT/cargo-tools/bin:$ROOT/cargo/bin:$ROOT/bin:$
 export DEVELOPER_DIR
 
 # cidre (macOS screen capture) needs rustc 1.81. Keep it in the persistent
-# rustup home so the download happens at most once.
+# rustup home so the download happens at most once. Skip rustup network if
+# the toolchain and Darwin target are already installed.
 if ! rustup toolchain list | grep -qE '^1\.81(\.|-|$| )'; then
   echo "Installing rustc 1.81 into $ROOT/rustup (required for cidre; 1.75 stays for codegen)"
   rustup toolchain install 1.81 --profile minimal --component rustfmt
 fi
-rustup target add aarch64-apple-darwin --toolchain 1.81
+if ! rustup target list --installed --toolchain 1.81 | grep -qx 'aarch64-apple-darwin'; then
+  rustup target add aarch64-apple-darwin --toolchain 1.81
+fi
 echo "RUSTUP_TOOLCHAIN=1.81" >>"$envfile"
 export RUSTUP_TOOLCHAIN=1.81
 
@@ -201,4 +203,4 @@ echo "CARGO_TARGET_DIR=$ROOT/target"
 echo "VCPKG_DEFAULT_BINARY_CACHE=$ROOT/vcpkg-bincache"
 echo "PUB_HOSTED_URL=$PUB_HOSTED_URL"
 echo "RUSTUP_DIST_SERVER=$RUSTUP_DIST_SERVER"
-echo "cargo registry: rsproxy-sparse"
+echo "cargo config: $ROOT/cargo/config.toml"

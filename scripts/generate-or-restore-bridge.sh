@@ -33,7 +33,7 @@ generate() {
   cp ./flutter/macos/Runner/bridge_generated.h ./flutter/ios/Runner/bridge_generated.h
 }
 
-# cargo metadata inside codegen downloads crates. rsproxy can 504; retry.
+# cargo metadata inside codegen downloads crates. China mirrors can 504; retry.
 with_retry() {
   local attempt=1
   local max=5
@@ -105,10 +105,19 @@ fi
 
 echo "Bridge cache miss; running flutter_rust_bridge_codegen"
 # Warm the crate cache first so codegen's cargo metadata is less likely to 504.
-if ! with_retry cargo fetch --locked; then
-  echo "cargo fetch --locked failed; retrying without --locked"
-  with_retry cargo fetch
-fi
+# TUNA first; USTC if that index or crate download fails.
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=cargo-china-mirrors.sh
+source "$SCRIPT_DIR/cargo-china-mirrors.sh"
+fetch_crates() {
+  if cargo fetch --locked; then
+    return 0
+  fi
+  echo "TUNA cargo fetch failed; falling back to USTC sparse index"
+  write_cargo_china_source ustc
+  cargo fetch --locked || cargo fetch
+}
+with_retry fetch_crates
 with_retry generate
 mkdir -p "$cache"
 for f in "${BRIDGE_FILES[@]}"; do
