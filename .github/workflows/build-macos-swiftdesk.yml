@@ -234,6 +234,39 @@ jobs:
           path: ${{ runner.temp }}/vcpkg-bincache
           key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
 
+      - name: Point Ruby/CocoaPods at a CA bundle
+        if: env.RUNNER_KIND == 'self-hosted'
+        run: |
+          set -euo pipefail
+          if [[ -f /opt/homebrew/etc/ca-certificates/cert.pem ]]; then
+            ca=/opt/homebrew/etc/ca-certificates/cert.pem
+          elif [[ -f /etc/ssl/cert.pem ]]; then
+            ca=/etc/ssl/cert.pem
+          else
+            echo "::error::No CA bundle at /opt/homebrew/etc/ca-certificates/cert.pem or /etc/ssl/cert.pem"
+            exit 1
+          fi
+          {
+            echo "SSL_CERT_FILE=$ca"
+            echo "CURL_CA_BUNDLE=$ca"
+            echo "GIT_SSL_CAINFO=$ca"
+          } >>"$GITHUB_ENV"
+          export SSL_CERT_FILE="$ca" CURL_CA_BUNDLE="$ca" GIT_SSL_CAINFO="$ca"
+          echo "Using CA bundle $ca"
+          tuna="source 'https://mirrors.tuna.tsinghua.edu.cn/git/CocoaPods/Specs.git'"
+          if ruby -rnet/http -ruri -e 'Net::HTTP.get(URI("https://cdn.cocoapods.org/CocoaPods-version.yml"))' >/dev/null; then
+            echo "cdn.cocoapods.org TLS OK with SSL_CERT_FILE"
+          else
+            echo "cdn.cocoapods.org TLS still failing; pinning CocoaPods specs to TUNA"
+            if ! grep -Fqx "$tuna" flutter/macos/Podfile; then
+              tmp="$(mktemp)"
+              printf '%s\n' "$tuna" | cat - flutter/macos/Podfile >"$tmp"
+              mv "$tmp" flutter/macos/Podfile
+            fi
+            echo "---- flutter/macos/Podfile (head) ----"
+            head -n 8 flutter/macos/Podfile
+          fi
+
       - name: Build SwiftDesk
         run: |
           sed -i -e "s/MACOSX_DEPLOYMENT_TARGET\=[0-9]*.[0-9]*/MACOSX_DEPLOYMENT_TARGET=${MIN_MACOS_VERSION}/" build.py
