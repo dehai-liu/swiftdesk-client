@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "active": "cn-east-1",
+  "fetch_url": "",
+  "fetch_interval_secs": 0,
+  "nodes": [
+    {
+      "id": "cn-east-1",
+      "role": "primary",
+      "region": "cn-east",
+      "weight": 100,
+      "enabled": true,
+      "rendezvous": "118.25.127.91",
+      "relay": "118.25.127.91",
+      "public_key": "8vSpupu+f9ZCOVTXvMj8imd2m9rd+YrSdr3QrCJQT5M="
+    }
+  ]
+}

@@ -4,7 +4,8 @@
 # Usage: scripts/apply-swiftdesk-branding.sh <rustdesk-source-dir>
 #
 # Optional environment:
-#   RENDEZVOUS_SERVER     host or host:port of your own ID server (default: upstream's)
+#   RENDEZVOUS_SERVER     host or host:port of your own ID server
+#                         (default: SwiftDesk built-in node 118.25.127.91)
 #   RS_PUB_KEY            that server's public key, the contents of id_ed25519.pub
 #   SWIFTDESK_SOURCE_URL  where the source of this build is published
 #
@@ -21,8 +22,8 @@ fi
 
 repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source_url="${SWIFTDESK_SOURCE_URL:-https://github.com/dehai-liu/swiftdesk-client}"
-rendezvous_server="${RENDEZVOUS_SERVER:-}"
-rs_pub_key="${RS_PUB_KEY:-}"
+rendezvous_server="${RENDEZVOUS_SERVER:-118.25.127.91}"
+rs_pub_key="${RS_PUB_KEY:-8vSpupu+f9ZCOVTXvMj8imd2m9rd+YrSdr3QrCJQT5M=}"
 
 die() {
   echo "apply-swiftdesk-branding: $*" >&2
@@ -152,5 +153,7 @@ cp "$icon_dir/AppIcon.icns" flutter/macos/Runner/AppIcon.icns
 cp "$repo_dir/assets/swiftdesk-icon.svg" flutter/assets/icon.svg
 cp "$repo_dir/assets/tray/mac-tray-dark-x2.png" res/mac-tray-dark-x2.png
 cp "$repo_dir/assets/tray/mac-tray-light-x2.png" res/mac-tray-light-x2.png
+
+python3 "$repo_dir/scripts/apply-swiftdesk-v02.py" "$PWD"
 
 echo "SwiftDesk branding applied to $PWD"

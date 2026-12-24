@@ -2,7 +2,7 @@ name: Build SwiftDesk (macOS arm64)
 
 on:
   push:
-    branches: [main]
+    branches: [main, cursor/swiftdesk-macos-build-40cd]
   workflow_dispatch:
     inputs:
       rustdesk_tag:
@@ -11,11 +11,11 @@ on:
         required: false
         default: "1.5.5"
       rendezvous_server:
-        description: "Your ID server, host or host:port (empty: RustDesk's public server)"
+        description: "ID / rendezvous server (empty: SwiftDesk built-in 118.25.127.91)"
         type: string
         required: false
       rs_pub_key:
-        description: "Your server's public key, from id_ed25519.pub"
+        description: "Server public key (empty: SwiftDesk built-in key)"
         type: string
         required: false
 
@@ -24,6 +24,8 @@ permissions:
 
 env:
   RUSTDESK_TAG: ${{ inputs.rustdesk_tag || '1.5.5' }}
+  SWIFTDESK_VERSION: "0.2.0"
+  SWIFTDESK_RELEASE_TAG: "v0.2.0-build-2"
   # Pins copied from rustdesk 1.5.5 .github/workflows/flutter-build.yml and bridge.yml.
   # Re-check them when changing the tag.
   FLUTTER_VERSION: "3.44.9"
@@ -159,10 +161,25 @@ jobs:
 
       - name: Apply SwiftDesk branding
         env:
-          RENDEZVOUS_SERVER: ${{ inputs.rendezvous_server }}
-          RS_PUB_KEY: ${{ inputs.rs_pub_key }}
+          RENDEZVOUS_SERVER: ${{ inputs.rendezvous_server || '118.25.127.91' }}
+          RS_PUB_KEY: ${{ inputs.rs_pub_key || '8vSpupu+f9ZCOVTXvMj8imd2m9rd+YrSdr3QrCJQT5M=' }}
           SWIFTDESK_SOURCE_URL: ${{ github.server_url }}/${{ github.repository }}
         run: bash swiftdesk/scripts/apply-swiftdesk-branding.sh "$GITHUB_WORKSPACE"
+
+      - name: Verify SwiftDesk v0.2 patches
+        run: |
+          set -euo pipefail
+          test -f src/swiftdesk.rs
+          test -f flutter/lib/swiftdesk_ui.dart
+          grep -F '118.25.127.91' libs/hbb_common/src/config.rs
+          grep -F '8vSpupu+f9ZCOVTXvMj8imd2m9rd+YrSdr3QrCJQT5M=' libs/hbb_common/src/config.rs
+          grep -F 'pub const FPS: u32 = 60' src/server/video_qos.rs
+          grep -F 'lan_direct_addr' src/client.rs
+          grep -F 'apply_builtin_defaults' src/common.rs
+          grep -F 'swiftdesk_ui.dart' flutter/lib/desktop/pages/desktop_home_page.dart
+          grep -F 'swiftdesk_quality_presets' flutter/lib/desktop/widgets/remote_toolbar.dart
+          grep -F 'swiftdesk_advanced_server' flutter/lib/desktop/pages/desktop_setting_page.dart
+          grep -F 'let start_lan_listening = true;' src/rendezvous_mediator.rs
 
       - name: Get Flutter packages (lockfile enforced)
         working-directory: flutter
@@ -291,16 +308,19 @@ jobs:
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.1.0-build-${{ github.run_number }}
+          tag_name: ${{ env.SWIFTDESK_RELEASE_TAG }}
           target_commitish: ${{ github.sha }}
-          name: SwiftDesk v0.1.0 (build ${{ github.run_number }})
+          name: SwiftDesk v0.2.0 (build 2)
           make_latest: "true"
+          overwrite_files: true
           fail_on_unmatched_files: true
           files: |
             SwiftDesk-arm64.dmg
             SwiftDesk-arm64.app.zip
           body: |
-            SwiftDesk for Apple Silicon (arm64), macOS 12.3 or later.
+            SwiftDesk v0.2 for Apple Silicon (arm64), macOS 12.3 or later.
+
+            Open the app and it connects to the built-in ID/relay node automatically. Same-LAN peers use local discovery and direct TCP; otherwise UDP P2P hole punching is tried first, with relay fallback.
 
             This build is ad-hoc signed and not notarized. After dragging SwiftDesk to Applications, run:
 
