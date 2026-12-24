@@ -311,10 +311,11 @@ jobs:
           if command -v realpath >/dev/null; then
             src="$(realpath "$src")"
           fi
-          tmp="$RUNNER_TEMP/create-dmg"
+          tmp="$(mktemp "$RUNNER_TEMP/create-dmg.XXXXXX")"
           cp "$src" "$tmp"
-          chmod +x "$tmp"
-          python3 -c "from pathlib import Path; p=Path('$tmp'); p.write_text(p.read_text().replace('MAXIMUM_UNMOUNTING_ATTEMPTS=3','MAXIMUM_UNMOUNTING_ATTEMPTS=7'))"
+          # Homebrew install is often 555; cp keeps that, so python cannot rewrite.
+          chmod u+rwx "$tmp"
+          python3 -c "from pathlib import Path; p=Path(r'''$tmp'''); p.write_text(p.read_text().replace('MAXIMUM_UNMOUNTING_ATTEMPTS=3','MAXIMUM_UNMOUNTING_ATTEMPTS=7'))"
           "$tmp" --volname SwiftDesk --icon "SwiftDesk.app" 200 190 --hide-extension "SwiftDesk.app" \
             --window-size 800 400 --app-drop-link 600 185 SwiftDesk-arm64.dmg "$APP"
           ditto -c -k --sequesterRsrc --keepParent "$APP" SwiftDesk-arm64.app.zip
