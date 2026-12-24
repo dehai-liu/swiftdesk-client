@@ -32,13 +32,15 @@ need "$ROOT/cargo-tools/bin/flutter_rust_bridge_codegen" "flutter_rust_bridge_co
 need "$ROOT/vcpkg" "vcpkg"
 need "$DEVELOPER_DIR" "Xcode"
 
-mkdir -p "$ROOT/target" "$ROOT/pub-cache" "$ROOT/vcpkg-bincache" "$ROOT/bin"
+mkdir -p "$ROOT/target" "$ROOT/pub-cache" "$ROOT/vcpkg-bincache" "$ROOT/bin" "$ROOT/bridge-cache"
 
 if [[ ! -x "$ROOT/vcpkg/vcpkg" ]]; then
   echo "::error::vcpkg binary missing at $ROOT/vcpkg/vcpkg" >&2
   exit 1
 fi
 
+# Mainland China mirrors. Only this script runs on the self-hosted Mac;
+# the macos-26 fallback never sources it, so hosted builds keep upstream registries.
 {
   echo "DEVELOPER_DIR=$DEVELOPER_DIR"
   echo "RUSTUP_HOME=$ROOT/rustup"
@@ -50,7 +52,32 @@ fi
   echo "VCPKG_BINARY_SOURCES=clear;files,$ROOT/vcpkg-bincache,readwrite"
   echo "PUB_CACHE=$ROOT/pub-cache"
   echo "SWIFTDESK_BUILD_ROOT=$ROOT"
+  echo "PUB_HOSTED_URL=https://pub.flutter-io.cn"
+  echo "FLUTTER_STORAGE_BASE_URL=https://storage.flutter-io.cn"
+  echo "RUSTUP_DIST_SERVER=https://rsproxy.cn"
+  echo "RUSTUP_UPDATE_ROOT=https://rsproxy.cn/rustup"
 } >>"$envfile"
+
+export PUB_HOSTED_URL="https://pub.flutter-io.cn"
+export FLUTTER_STORAGE_BASE_URL="https://storage.flutter-io.cn"
+export RUSTUP_DIST_SERVER="https://rsproxy.cn"
+export RUSTUP_UPDATE_ROOT="https://rsproxy.cn/rustup"
+
+# Dedicated CARGO_HOME for this toolchain, not ~/.cargo. Safe to pin the registry.
+mkdir -p "$ROOT/cargo"
+cat >"$ROOT/cargo/config.toml" <<'EOF'
+[source.crates-io]
+replace-with = 'rsproxy-sparse'
+
+[source.rsproxy-sparse]
+registry = "sparse+https://rsproxy.cn/index/"
+
+[registries.rsproxy]
+index = "https://rsproxy.cn/crates.io-index"
+
+[net]
+git-fetch-with-cli = true
+EOF
 
 echo "$ROOT/flutter/bin" >>"$pathfile"
 echo "$ROOT/cargo-tools/bin" >>"$pathfile"
@@ -162,3 +189,6 @@ echo "nasm $(command -v nasm) $($(command -v nasm) -v 2>/dev/null | head -n 1)"
 echo "xcodebuild $(xcodebuild -version 2>/dev/null | head -n 1)"
 echo "CARGO_TARGET_DIR=$ROOT/target"
 echo "VCPKG_DEFAULT_BINARY_CACHE=$ROOT/vcpkg-bincache"
+echo "PUB_HOSTED_URL=$PUB_HOSTED_URL"
+echo "RUSTUP_DIST_SERVER=$RUSTUP_DIST_SERVER"
+echo "cargo registry: rsproxy-sparse"

@@ -29,6 +29,11 @@ on:
         type: string
         required: false
 
+# One build per branch. A new push cancels a stuck or superseded run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: write
 
@@ -162,11 +167,7 @@ jobs:
         run: flutter pub get --enforce-lockfile
 
       - name: Generate flutter_rust_bridge sources
-        run: |
-          flutter_rust_bridge_codegen --rust-input ./src/flutter_ffi.rs \
-            --dart-output ./flutter/lib/generated_bridge.dart \
-            --c-output ./flutter/macos/Runner/bridge_generated.h
-          cp ./flutter/macos/Runner/bridge_generated.h ./flutter/ios/Runner/bridge_generated.h
+        run: bash swiftdesk/scripts/generate-or-restore-bridge.sh
 
       - name: Set up vcpkg
         if: env.RUNNER_KIND != 'self-hosted'

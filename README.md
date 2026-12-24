@@ -62,7 +62,10 @@ fork PRs cannot run on the personal Mac.
 
 The default runner is `[self-hosted, macOS, ARM64, m1max]`. It reuses `~/swiftdesk-build`
 (Rust/Cargo, Flutter 3.44.9, flutter_rust_bridge, vcpkg and its binary cache, `CARGO_TARGET_DIR`)
-instead of downloading toolchains each time. `workflow_dispatch` can still pick `macos-26`.
+instead of downloading toolchains each time. On that machine it also uses mainland China
+mirrors (`pub.flutter-io.cn`, `rsproxy.cn`) and caches generated bridge files under
+`~/swiftdesk-build/bridge-cache`. `workflow_dispatch` can still pick `macos-26`, which
+keeps the default overseas registries.
 
 ## Branding and overlays
 
