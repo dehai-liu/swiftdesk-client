@@ -24,7 +24,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v0.1.0-build-1
-          target_commitish: a367c8ee42cd14595dca4a37d5e0e97e8e3714bf
           name: SwiftDesk v0.1.0 (build 1)
           make_latest: "true"
           fail_on_unmatched_files: true
