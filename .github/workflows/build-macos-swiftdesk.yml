@@ -308,18 +308,12 @@ jobs:
       - name: Package DMG and app zip
         run: |
           set -euo pipefail
-          # Use Homebrew create-dmg in place. Copying the script to RUNNER_TEMP
-          # breaks its relative share/create-dmg/support path.
-          pack() {
-            create-dmg --volname SwiftDesk --icon "SwiftDesk.app" 200 190 --hide-extension "SwiftDesk.app" \
-              --window-size 800 400 --app-drop-link 600 185 SwiftDesk-arm64.dmg "$APP"
-          }
-          if ! pack; then
-            echo "create-dmg failed; retrying once"
-            rm -f SwiftDesk-arm64.dmg
-            sleep 5
-            pack
-          fi
+          # Native hdiutil: no create-dmg support/ path and no Finder mount.
+          stage="$(mktemp -d "${RUNNER_TEMP}/swiftdesk-dmg.XXXXXX")"
+          trap 'rm -rf "$stage"' EXIT
+          cp -R "$APP" "$stage/SwiftDesk.app"
+          ln -s /Applications "$stage/Applications"
+          hdiutil create -volname "SwiftDesk" -srcfolder "$stage" -ov -format UDZO SwiftDesk-arm64.dmg
           ditto -c -k --sequesterRsrc --keepParent "$APP" SwiftDesk-arm64.app.zip
           hdiutil verify SwiftDesk-arm64.dmg
           shasum -a 256 SwiftDesk-arm64.dmg SwiftDesk-arm64.app.zip
